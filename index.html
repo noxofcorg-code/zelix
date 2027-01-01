@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>La Roue du jour</title>
+<meta name="claude:search" content="Jeu de roue de la fortune quotidienne avec une petite économie de pièces. On tourne une fois par jour, on garde une série et on achète des objets dans une boutique. Ambiance fête foraine.">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef6f4;--ink:#12343b;--card:#fff;--red:#d93d4a;--gold:#ffc23c;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f2a30;--ink:#eaf6f3;--card:#173b43;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f2a30;--ink:#eaf6f3;--card:#173b43;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,sans-serif;text-align:center}
+main{max-width:440px;margin:auto;padding:16px}
+h1,h2,b.big{font-family:'Lilita One',sans-serif;font-weight:400}
+h1{font-size:2.4rem;margin:0}h2{margin:32px 0 8px}
+b.big{font-size:1.7rem}
+.zone{position:relative;width:min(320px,100%);margin:20px auto}
+.zone::before{content:"";position:absolute;top:-8px;left:calc(50% - 14px);border:14px solid transparent;border-top:28px solid var(--ink);z-index:1}
+#roue{aspect-ratio:1;border-radius:50%;border:10px solid var(--gold);position:relative;transition:transform 4s cubic-bezier(.15,.8,.15,1);background:conic-gradient(#d93d4a 0 45deg,#12707a 0 90deg,#d93d4a 0 135deg,#12707a 0 180deg,#d93d4a 0 225deg,#12707a 0 270deg,#d93d4a 0 315deg,#12707a 0)}
+#roue span{position:absolute;inset:0;padding-top:8%;color:#fff;font:1.5rem 'Lilita One',sans-serif}
+button{font:700 1rem Nunito,sans-serif;border:0;border-radius:99px;padding:10px 20px;background:var(--gold);color:#12343b;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+input{font:inherit;padding:6px 10px;border-radius:8px;border:2px solid var(--gold);background:var(--card);color:var(--ink);max-width:100%}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+li{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--card);border-radius:12px;padding:10px 14px;margin:8px 0;text-align:left}
+ul{list-style:none;padding:0}
+@media (prefers-reduced-motion:reduce){#roue{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>La Roue du jour</h1>
+<p><b class="big">🪙 <span id="solde">0</span></b><br><span id="serie"></span></p>
+<div class="zone"><div id="roue"></div></div>
+<button id="tourner">Tourner la roue</button>
+<p id="msg" aria-live="polite"></p>
+<h2>Classement</h2>
+<p><label>Ton pseudo <input id="pseudo" maxlength="20" disabled></label></p>
+<ul id="rang"></ul>
+<p id="etat">Connexion au classement…</p>
+<h2>Boutique</h2>
+<ul id="boutique"></ul>
+<small>Le classement compte les pièces gagnées. Dépenser en boutique ne te fait pas reculer. Ton pseudo et ton score sont visibles par tous les joueurs.</small>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const gains=[10,25,50,5,100,15,200,30];
+const objets=[['x2','⚡ Prochain gain doublé',80],['ours','🧸 Peluche',150],['fusee','🚀 Fusée',400],['couronne','👑 Couronne',1000]];
+let id;
+try{id=localStorage.getItem('roue-id')}catch(e){}
+if(!id){id=crypto.randomUUID();try{localStorage.setItem('roue-id',id)}catch(e){}}
+let etat=null, occupe=true, angle=0, minuit=0;
+gains.forEach((g,i)=>{const e=document.createElement('span');e.textContent=g;e.style.transform=`rotate(${i*45+22.5}deg)`;$('roue').appendChild(e)});
+async function appel(action,extra){
+ const r=await fetch('/api/jeu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action,...extra})});
+ if(!r.ok)throw new Error(r.status);
+ const d=await r.json();minuit=Date.now()+d.attente*1000;return d;
+}
+function minuteur(){
+ const fait=etat&&etat.fait;
+ $('tourner').disabled=occupe||!etat||fait;
+ if(!fait){$('tourner').textContent='Tourner la roue';return}
+ const t=Math.max(0,Math.floor((minuit-Date.now())/1000));
+ $('tourner').textContent=`Reviens dans ${Math.floor(t/3600)} h ${Math.floor(t/60)%60} min ${t%60} s`;
+ if(!t&&!occupe)agir('etat');
+}
+function ligne(a,b){const li=document.createElement('li'),s=document.createElement('span');s.textContent=a;li.append(s,b);return li}
+function afficher(){
+ const j=etat.joueur;
+ $('solde').textContent=j.solde;
+ $('serie').textContent=`Série : ${etat.actif?j.serie:0} jour(s) 🔥`;
+ $('pseudo').value=j.pseudo;$('pseudo').disabled=false;$('etat').textContent='';
+ $('rang').replaceChildren(...etat.rang.map((r,n)=>ligne(`${n+1}. ${r.pseudo}${r.moi?' (toi)':''}`,`${r.total} 🪙`)));
+ $('boutique').replaceChildren(...objets.map(([o,nom,p])=>{
+  const pris=o==='x2'?j.x2:j.inv.includes(o), b=document.createElement('button');
+  b.textContent=pris?'Obtenu':`${p} 🪙`;b.disabled=occupe||pris||j.solde<p;
+  b.onclick=()=>agir('acheter',{objet:o});
+  return ligne(nom,b)}));
+ minuteur();
+}
+async function agir(action,extra){
+ occupe=true;minuteur();
+ try{etat=await appel(action,extra);occupe=false;afficher()}
+ catch(e){occupe=false;$('msg').textContent='Serveur injoignable. Recharge la page pour réessayer.';minuteur()}
+}
+$('tourner').onclick=async()=>{
+ occupe=true;minuteur();
+ try{
+  const d=await appel('tourner'), t=d.tirage;
+  if(!t){etat=d;occupe=false;afficher();return}
+  $('msg').textContent='La roue tourne…';
+  angle+=1800+((360-(t.i*45+22.5)-angle%360)+360)%360;
+  $('roue').style.transform=`rotate(${angle}deg)`;
+  setTimeout(()=>{etat=d;occupe=false;afficher();$('msg').textContent=`Gagné : ${t.total} pièces`+(t.bonus?` (dont ${t.bonus} de bonus de série)`:'')+' 🎉'},4100);
+ }catch(e){occupe=false;$('msg').textContent='Le tirage a échoué. Recharge la page.';minuteur()}
+};
+$('pseudo').onchange=e=>agir('pseudo',{pseudo:e.target.value});
+agir('etat');setInterval(minuteur,1000);
+</script>
+</body>
+</html>
